@@ -72,12 +72,12 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var appSettings: some View {
-        if model.configuration.apps.isEmpty {
+        if model.configuration.apps.isEmpty, model.pendingApp == nil {
             Section {
                 ContentUnavailableView {
                     Label("No Apps", systemImage: "command.square")
                 } description: {
-                    Text("Add an app to open it with a shortcut.")
+                    Text("Choose an app, then press the shortcut that opens it.")
                 } actions: {
                     Button("Add App…") { model.addApplication() }
                 }
@@ -87,21 +87,34 @@ struct SettingsView: View {
                 ForEach(model.configuration.apps) { app in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 10) {
-                            Image(nsImage: icon(for: app))
-                                .resizable().frame(width: 26, height: 26)
-                                .accessibilityHidden(true)
-                            Text(app.name).lineLimit(1)
+                            let bundle = url(for: app.bundleIdentifier)
+                            let name = bundle?.deletingPathExtension().lastPathComponent ?? app.reference
+                            icon(at: bundle)
+                            Text(name).lineLimit(1)
                             Spacer(minLength: 8)
-                            ShortcutControl(model: model, target: .app(app.id), name: app.name)
+                            ShortcutControl(model: model, target: .app(app.id), name: name)
                             Button {
                                 model.configuration.apps.removeAll { $0.id == app.id }
                             } label: { Image(systemName: "trash") }
                                 .buttonStyle(.borderless)
                                 .foregroundStyle(.secondary)
-                                .help("Remove \(app.name)")
-                                .accessibilityLabel("Remove \(app.name)")
+                                .help("Remove \(name)")
+                                .accessibilityLabel("Remove \(name)")
                         }
                         shortcutError(.app(app.id))
+                    }
+                }
+                if let app = model.pendingApp {
+                    HStack(spacing: 10) {
+                        icon(at: url(for: app.bundleIdentifier))
+                        Text(app.name).lineLimit(1)
+                        Spacer(minLength: 8)
+                        ShortcutControl(model: model, target: nil, name: app.name).id(app.bundleIdentifier)
+                        Button { model.pendingApp = nil } label: { Image(systemName: "trash") }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .help("Don’t add \(app.name)")
+                            .accessibilityLabel("Don’t add \(app.name)")
                     }
                 }
             } footer: {
@@ -148,9 +161,9 @@ struct SettingsView: View {
     private var generalSettings: some View {
         Group {
             Section {
-                valueSlider("Gap", value: $model.configuration.layout.gap, range: 0...80, step: 1)
-                valueSlider("Almost maximize inset", value: $model.configuration.layout.maximizeInset, range: 0...160, step: 4)
-                valueSlider("Resize step", value: $model.configuration.layout.resizeStep, range: 10...200, step: 10)
+                valueSlider("Gap", value: $model.configuration.layout.gap, range: LayoutPreferences.gapRange, step: 1)
+                valueSlider("Almost maximize inset", value: $model.configuration.layout.maximizeInset, range: LayoutPreferences.maximizeInsetRange, step: 4)
+                valueSlider("Resize step", value: $model.configuration.layout.resizeStep, range: LayoutPreferences.resizeStepRange, step: 10)
                 Toggle(isOn: $model.configuration.layout.cycleSizes) {
                     Text("Cycle sizes")
                     Text("Pressing a half’s shortcut again steps through two thirds and one third.")
@@ -198,11 +211,14 @@ struct SettingsView: View {
         }
     }
 
-    private func icon(for app: AppBinding) -> NSImage {
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleIdentifier) {
-            return NSWorkspace.shared.icon(forFile: url.path)
-        }
-        return NSWorkspace.shared.icon(for: .applicationBundle)
+    private func url(for bundleIdentifier: String?) -> URL? {
+        bundleIdentifier.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+    }
+
+    private func icon(at url: URL?) -> some View {
+        Image(nsImage: url.map { NSWorkspace.shared.icon(forFile: $0.path) } ?? NSWorkspace.shared.icon(for: .applicationBundle))
+            .resizable().frame(width: 26, height: 26)
+            .accessibilityHidden(true)
     }
 
     private func valueSlider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double) -> some View {

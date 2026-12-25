@@ -5,10 +5,10 @@ import PaneCore
 final class ApplicationManager {
     private var windowOrder: [pid_t: [AXUIElement]] = [:]
 
-    func activate(_ binding: AppBinding) async throws {
+    func activate(_ bundleIdentifier: String, name: String) async throws {
         let workspace = NSWorkspace.shared
         var runningURL: URL?
-        if let running = workspace.runningApplications.first(where: { $0.bundleIdentifier == binding.bundleIdentifier }) {
+        if let running = workspace.runningApplications.first(where: { $0.bundleIdentifier == bundleIdentifier }) {
             let wasFocused = running.isActive
             runningURL = running.bundleURL
             let application = Accessibility.application(running.processIdentifier)
@@ -44,8 +44,8 @@ final class ApplicationManager {
             }
         }
 
-        guard let url = runningURL ?? workspace.urlForApplication(withBundleIdentifier: binding.bundleIdentifier) else {
-            throw WindowControlError.message("\(binding.name) could not be found. Add it again in settings.")
+        guard let url = runningURL ?? workspace.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
+            throw WindowControlError.message("\(name) could not be found. Add it again in settings.")
         }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true

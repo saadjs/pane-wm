@@ -6,31 +6,49 @@ import SwiftUI
 /// The UI is a standard system button. Only shortcut capture needs application code.
 struct ShortcutControl: View {
     let model: PaneModel
-    let target: ShortcutTarget
+    /// Nil for an app just chosen in settings, which starts recording right away.
+    let target: ShortcutTarget?
     let name: String
     @State private var capture = ShortcutCapture()
 
     var body: some View {
         HStack(spacing: 6) {
-            Button(capture.isRecording ? capture.prompt : model.shortcut(for: target)?.label ?? "Record") {
-                capture.begin(
-                    onRecordingChange: { model.isRecordingShortcut = $0 },
-                    onCapture: { model.assign($0, to: target) }
-                )
-            }
+            Button(capture.isRecording ? capture.prompt : shortcut?.label ?? "Record") { record() }
             .disabled(model.isRecordingShortcut && !capture.isRecording)
             .help(capture.isRecording ? "Press a shortcut. Escape cancels." : "Record shortcut for \(name)")
-            .accessibilityLabel("Shortcut for \(name): \(model.shortcut(for: target)?.label ?? "Not assigned")")
-            Button { model.assign(nil, to: target) } label: {
-                Image(systemName: "xmark.circle.fill")
+            .accessibilityLabel("Shortcut for \(name): \(shortcut?.label ?? "Not assigned")")
+            if case .window(let action) = target {
+                Button { model.configuration.windowShortcuts[action] = nil } label: {
+                    Image(systemName: "xmark.circle.fill")
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .disabled(shortcut == nil || model.isRecordingShortcut)
+                .help("Clear shortcut for \(name)")
+                .accessibilityLabel("Clear shortcut for \(name)")
             }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
-            .disabled(model.shortcut(for: target) == nil || model.isRecordingShortcut)
-            .help("Clear shortcut for \(name)")
-            .accessibilityLabel("Clear shortcut for \(name)")
+        }
+        .task {
+            guard target == nil else { return }
+            // The settings window becomes key again shortly after the app chooser closes.
+            for _ in 0..<20 where !capture.isRecording {
+                record()
+                if !capture.isRecording { try? await Task.sleep(for: .milliseconds(50)) }
+            }
         }
         .onDisappear { capture.cancel() }
+    }
+
+    private var shortcut: Shortcut? { target.flatMap(model.shortcut) }
+
+    private func record() {
+        capture.begin(
+            keyLabel: model.keyLabel,
+            onRecordingChange: { model.isRecordingShortcut = $0 },
+            onCapture: {
+                if let target { model.assign($0, to: target) } else { model.addPendingApp(with: $0) }
+            }
+        )
     }
 }
 
@@ -46,7 +64,10 @@ private final class ShortcutCapture {
 
     isolated deinit { cancel() }
 
-    func begin(onRecordingChange: @escaping (Bool) -> Void, onCapture: @escaping (Shortcut) -> Void) {
+    func begin(
+        keyLabel: @escaping (UInt32) -> String,
+        onRecordingChange: @escaping (Bool) -> Void, onCapture: @escaping (Shortcut) -> Void
+    ) {
         guard !isRecording, let window = NSApplication.shared.keyWindow else { return }
         self.onRecordingChange = onRecordingChange
         self.onCapture = onCapture
@@ -62,7 +83,7 @@ private final class ShortcutCapture {
             }
             if event.keyCode == 53 { self.cancel(); return nil }
             if event.isARepeat { return nil }
-            let shortcut = Shortcut(keyCode: UInt32(event.keyCode), modifiers: Self.modifiers(event), keyLabel: Self.keyLabel(event))
+            let shortcut = Shortcut(keyCode: UInt32(event.keyCode), modifiers: Self.modifiers(event), keyLabel: keyLabel(UInt32(event.keyCode)))
             guard shortcut.isValid else {
                 self.prompt = "Include ⌃, ⌥, or ⌘"
                 NSSound.beep()
@@ -100,21 +121,5 @@ private final class ShortcutCapture {
         if flags.contains(.shift) { result |= Shortcut.shift }
         if flags.contains(.command) { result |= Shortcut.command }
         return result
-    }
-
-    private static func keyLabel(_ event: NSEvent) -> String {
-        let special: [UInt16: String] = [
-            36: "↩", 48: "⇥", 49: "Space", 51: "⌫", 76: "⌅", 117: "⌦",
-            123: "←", 124: "→", 125: "↓", 126: "↑", 115: "Home", 119: "End", 116: "PgUp", 121: "PgDn",
-            122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6",
-            98: "F7", 100: "F8", 101: "F9", 109: "F10", 103: "F11", 111: "F12",
-            105: "F13", 107: "F14", 113: "F15", 106: "F16", 64: "F17", 79: "F18", 80: "F19", 90: "F20",
-        ]
-        if let label = special[event.keyCode] { return label }
-        let label = event.characters(byApplyingModifiers: [])?.uppercased() ?? ""
-        guard !label.isEmpty, label.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
-            return "Key \(event.keyCode)"
-        }
-        return label
     }
 }

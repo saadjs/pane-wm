@@ -1,6 +1,6 @@
 import Foundation
 
-public enum WindowAction: String, Codable, CaseIterable, Identifiable, Sendable {
+public enum WindowAction: String, CaseIterable, Identifiable, Sendable {
     case maximize, leftHalf, rightHalf, topHalf, bottomHalf
     case center, almostMaximize, smaller, bigger
     case nextDisplay, previousDisplay
@@ -86,7 +86,7 @@ public enum WindowAction: String, Codable, CaseIterable, Identifiable, Sendable 
     }
 }
 
-public struct Shortcut: Codable, Equatable, Hashable, Sendable {
+public struct Shortcut: Equatable, Hashable, Sendable {
     public var keyCode: UInt32
     public var modifiers: UInt32
     public var keyLabel: String
@@ -109,9 +109,10 @@ public struct Shortcut: Codable, Equatable, Hashable, Sendable {
             && modifiers & ~Self.supportedModifiers == 0
     }
 
-    public func matches(_ other: Self) -> Bool {
-        keyCode == other.keyCode && modifiers == other.modifiers
-    }
+    /// Identifies the key combination, whatever its label.
+    public var id: UInt32 { modifiers << 8 | keyCode }
+
+    public func matches(_ other: Self) -> Bool { id == other.id }
 
     /// Rectangle-style defaults: Control + Option with arrows, Return, C, minus and equals, U I J K
     /// for quarters and D F G E T for thirds, plus Command with the horizontal arrows to change display.
@@ -151,21 +152,30 @@ public struct Shortcut: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-public struct AppBinding: Codable, Identifiable, Equatable, Sendable {
-    public var id: UUID
-    public var name: String
-    public var bundleIdentifier: String
-    public var shortcut: Shortcut?
+public struct AppBinding: Identifiable, Equatable, Sendable {
+    /// The app as written in settings: its name or its bundle identifier.
+    public var reference: String
+    /// Nil while no installed app matches the reference.
+    public var bundleIdentifier: String?
+    public var shortcut: Shortcut
 
-    public init(id: UUID = UUID(), name: String, bundleIdentifier: String, shortcut: Shortcut? = nil) {
-        self.id = id
-        self.name = name
+    public var id: UInt32 { shortcut.id }
+
+    public init(reference: String, bundleIdentifier: String?, shortcut: Shortcut) {
+        self.reference = reference
         self.bundleIdentifier = bundleIdentifier
         self.shortcut = shortcut
     }
+
+    func isSameApp(as other: Self) -> Bool {
+        if let bundleIdentifier, let theirs = other.bundleIdentifier { return bundleIdentifier == theirs }
+        return reference.caseInsensitiveCompare(other.reference) == .orderedSame
+    }
 }
 
-public struct LayoutPreferences: Codable, Equatable, Sendable {
+public struct LayoutPreferences: Equatable, Sendable {
+    public static let gapRange = 0.0...80, maximizeInsetRange = 0.0...160, resizeStepRange = 10.0...200
+
     public var gap: Double
     public var maximizeInset: Double
     public var resizeStep: Double
@@ -179,61 +189,48 @@ public struct LayoutPreferences: Codable, Equatable, Sendable {
         self.cycleSizes = cycleSizes
     }
 
-    // Settings saved before a preference existed don't have its key.
-    public init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let defaults = Self()
-        gap = try container.decodeIfPresent(Double.self, forKey: .gap) ?? defaults.gap
-        maximizeInset = try container.decodeIfPresent(Double.self, forKey: .maximizeInset) ?? defaults.maximizeInset
-        resizeStep = try container.decodeIfPresent(Double.self, forKey: .resizeStep) ?? defaults.resizeStep
-        cycleSizes = try container.decodeIfPresent(Bool.self, forKey: .cycleSizes) ?? defaults.cycleSizes
-    }
-
     public var normalized: Self {
-        Self(
-            gap: gap.isFinite ? min(max(gap, 0), 80) : 12,
-            maximizeInset: maximizeInset.isFinite ? min(max(maximizeInset, 0), 160) : 32,
-            resizeStep: resizeStep.isFinite ? min(max(resizeStep, 10), 200) : 40,
+        func clamp(_ value: Double, _ range: ClosedRange<Double>, _ fallback: Double) -> Double {
+            value.isFinite ? min(max(value, range.lowerBound), range.upperBound) : fallback
+        }
+        return Self(
+            gap: clamp(gap, Self.gapRange, 12),
+            maximizeInset: clamp(maximizeInset, Self.maximizeInsetRange, 32),
+            resizeStep: clamp(resizeStep, Self.resizeStepRange, 40),
             cycleSizes: cycleSizes
         )
     }
+
+    static let numbers: [(name: String, path: WritableKeyPath<Self, Double> & Sendable, range: ClosedRange<Double>)] = [
+        ("gap", \.gap, gapRange),
+        ("maximizeInset", \.maximizeInset, maximizeInsetRange),
+        ("resizeStep", \.resizeStep, resizeStepRange),
+    ]
+    public static let names = numbers.map(\.name) + ["cycleSizes"]
+
+    /// Changes a preference by its name in the settings file. `value` is a JSON number or boolean.
+    public mutating func set(_ name: String, to value: Any) throws {
+        let isBoolean = CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID()
+        if let (_, path, range) = Self.numbers.first(where: { $0.name == name }) {
+            guard !isBoolean, let number = value as? Double, range.contains(number) else {
+                throw SettingsError("\(name) must be a number from \(Int(range.lowerBound)) to \(Int(range.upperBound)).")
+            }
+            self[keyPath: path] = number
+        } else if name == "cycleSizes" {
+            guard isBoolean, let flag = value as? Bool else { throw SettingsError("cycleSizes must be true or false.") }
+            cycleSizes = flag
+        } else {
+            throw SettingsError.unknown(name, "a layout setting", in: Self.names)
+        }
+    }
 }
 
-public struct Configuration: Codable, Equatable, Sendable {
-    public var version = 1
+public struct Configuration: Equatable, Sendable {
     public var apps: [AppBinding] = []
     public var windowShortcuts: [WindowAction: Shortcut] = [:]
     public var layout = LayoutPreferences()
 
     public init() {}
-
-    private enum CodingKeys: String, CodingKey {
-        case version, apps, windowShortcuts, layout
-    }
-
-    public init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
-        apps = try container.decodeIfPresent([AppBinding].self, forKey: .apps) ?? []
-        layout = try container.decodeIfPresent(LayoutPreferences.self, forKey: .layout) ?? LayoutPreferences()
-        for (name, shortcut) in try container.decodeIfPresent([String: Shortcut].self, forKey: .windowShortcuts) ?? [:] {
-            guard let action = WindowAction(rawValue: name) else {
-                throw DecodingError.dataCorruptedError(
-                    forKey: .windowShortcuts, in: container, debugDescription: "“\(name)” is not a window action."
-                )
-            }
-            windowShortcuts[action] = shortcut
-        }
-    }
-
-    public func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(version, forKey: .version)
-        try container.encode(apps, forKey: .apps)
-        try container.encode(layout, forKey: .layout)
-        let named = Dictionary(uniqueKeysWithValues: windowShortcuts.map { ($0.key.rawValue, $0.value) })
-        try container.encode(named, forKey: .windowShortcuts)
-    }
 
     /// Fills unassigned window actions with their defaults, skipping shortcuts already used elsewhere.
     public mutating func assignDefaultWindowShortcuts() {
@@ -243,22 +240,41 @@ public struct Configuration: Codable, Equatable, Sendable {
         }
     }
 
-    public var duplicateApp: String? {
-        for (index, app) in apps.enumerated() {
-            for earlier in apps[..<index] {
-                if earlier.bundleIdentifier == app.bundleIdentifier { return "\(app.name) is listed more than once." }
-                if earlier.id == app.id { return "\(earlier.name) and \(app.name) have the same id." }
-            }
-        }
-        return nil
+    /// Gives an app its shortcut, replacing any other shortcut the app had.
+    public mutating func bind(_ app: AppBinding) throws {
+        var updated = self
+        updated.apps.removeAll { $0.isSameApp(as: app) }
+        try updated.requireFree(app.shortcut)
+        // Keep the app's place in the list.
+        updated.apps.insert(app, at: min(apps.firstIndex { $0.isSameApp(as: app) } ?? apps.count, updated.apps.count))
+        self = updated
     }
 
-    public func owner(of shortcut: Shortcut, excludingApp: UUID? = nil, excludingAction: WindowAction? = nil) -> String? {
-        if let app = apps.first(where: { $0.id != excludingApp && $0.shortcut?.matches(shortcut) == true }) {
-            return app.name
+    public mutating func bind(_ action: WindowAction, to shortcut: Shortcut) throws {
+        var updated = self
+        updated.windowShortcuts[action] = nil
+        try updated.requireFree(shortcut)
+        windowShortcuts[action] = shortcut
+    }
+
+    /// Frees a shortcut and returns what it was assigned to.
+    @discardableResult
+    public mutating func unbind(_ shortcut: Shortcut) -> String? {
+        let owner = owner(of: shortcut)
+        apps.removeAll { $0.shortcut.matches(shortcut) }
+        windowShortcuts = windowShortcuts.filter { !$0.value.matches(shortcut) }
+        return owner
+    }
+
+    public func owner(of shortcut: Shortcut) -> String? {
+        apps.first { $0.shortcut.matches(shortcut) }?.reference
+            ?? WindowAction.allCases.first { windowShortcuts[$0]?.matches(shortcut) == true }?.title
+    }
+
+    private func requireFree(_ shortcut: Shortcut) throws {
+        guard shortcut.isValid else { throw SettingsError("Include Control, Option, or Command in your shortcut.") }
+        if let owner = owner(of: shortcut) {
+            throw SettingsError("\(shortcut.label) is already assigned to \(owner). Choose another shortcut or remove that one first.")
         }
-        return WindowAction.allCases.first {
-            $0 != excludingAction && windowShortcuts[$0]?.matches(shortcut) == true
-        }?.title
     }
 }

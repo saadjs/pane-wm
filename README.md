@@ -18,7 +18,7 @@ brew install --cask saadjs/tap/pane
 
 1. Open Pane. Its settings appear on first launch; later, click the Pane symbol in the menu bar and choose **Settings…**, or open Pane again.
 2. Choose **Open Settings…** in the banner and turn on Pane under **Privacy & Security → Accessibility**. macOS requires this for any app that moves or focuses other apps' windows. Pane notices the change within a second; its menu bar symbol is a warning triangle while access is missing.
-3. Under **Apps**, add an app, click **Record**, and press the shortcut you want. Escape cancels; the ⓧ button clears it.
+3. Under **Apps**, choose **Add App…**, pick an app, and press the shortcut you want. Escape cancels.
 4. Under **Windows**, choose **Use Default Shortcuts** or record your own.
 5. Under **General**, adjust the gap, the almost-maximize inset, the resize step, size cycling, and launch at login.
 
@@ -46,15 +46,56 @@ Shortcuts start unassigned, and every one can be changed. A shortcut must includ
 - Fixed-size windows are moved into place without resizing. Apps can enforce minimum sizes; Pane keeps whatever size the app accepts.
 - Full-screen windows are left alone.
 - A warning appears next to a shortcut that macOS could not register, or that an enabled macOS shortcut (Mission Control, Spotlight, screenshots…) also uses.
-- Shortcuts are stored as physical keys; their labels use the keyboard layout active when you recorded them.
+
+## Change settings from the terminal
+
+Homebrew installs a `pane` command along with the app. Changes apply right away.
+
+```sh
+pane bind ctrl+1 Safari          # open an app
+pane bind ctrl+cmd+h leftHalf    # arrange the focused window
+pane unbind ctrl+1
+pane set gap 12
+pane list                        # shortcuts and settings
+pane apps chrome                 # find an app's name
+pane check                       # mistakes, missing apps, shortcuts macOS rejected
+pane do leftHalf                 # arrange the focused window now, for scripts
+```
+
+`pane help` lists every action, setting and key name. Without Homebrew, the command is at `Pane.app/Contents/Helpers/pane`.
+
+### AI agents
+
+[`skills/pane`](skills/pane/SKILL.md) teaches an agent to do all of this, so you can ask for “Safari on ctrl+6 and smaller gaps”. Copy the folder to where your agent keeps its skills, such as `~/.claude/skills/`.
 
 ### Settings file
 
 Everything is stored in `~/.config/pane/settings.json`, so it can live with your dotfiles.
 
+```json
+{
+  "version": 2,
+  "apps": {
+    "ctrl+1": "Safari",
+    "ctrl+2": "com.apple.Notes"
+  },
+  "windows": {
+    "ctrl+cmd+h": "leftHalf"
+  },
+  "layout": {
+    "gap": 12
+  }
+}
+```
+
 - Edits to the file apply right away, with no restart, and so does adding the file. Any key you leave out keeps its default.
-- A file Pane can't read is reported in settings, with the reason, and left untouched. The settings already in use keep working until it's fixed.
+- Apps go by name or bundle identifier. One that isn't installed is reported, and the rest of the file still applies.
+- Letters and symbols follow your keyboard layout.
+- Pane rewrites the file in its own order when you change something in settings or with `pane`.
+- A file with a mistake is reported in settings, with the reason, and left untouched. The settings already in use keep working until it's fixed.
 - **General → Import…** replaces the current settings with a file's; **Export…** saves a copy.
+
+Settings from Pane 0.2 and earlier are converted the first time a newer version opens. The original is kept as `settings.v1.json`. Apps without a shortcut aren't carried over.
 
 ## Build from source
 
@@ -78,7 +119,7 @@ cp Config/Signing.local.xcconfig.example Config/Signing.local.xcconfig
 swift test
 ```
 
-runs the unit tests for `PaneCore`, the Swift package holding configuration, persistence, and window geometry. The app itself is in `Sources/Pane`.
+runs the unit tests for `PaneCore`, the Swift package holding configuration, persistence, and window geometry. The app itself is in `Sources/Pane`, and the `pane` command in `Sources/PaneCLI`. `scripts/run` links the Debug build's command at `build/pane-dev`; it only touches Pane Dev.
 
 ## Releasing
 

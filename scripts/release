@@ -94,6 +94,7 @@ xcodebuild -exportArchive \
   -quiet
 
 printf '==> Verifying the signature\n'
+[ -x "$APP/Contents/Helpers/pane" ] || { echo "the pane command is missing from $APP" >&2; exit 1; }
 codesign --verify --strict --verbose=2 "$APP"
 # Matched on captured output: grep -q can SIGPIPE codesign, which pipefail reads as failure.
 SIGNATURE=$(codesign -dvv "$APP" 2>&1)
@@ -149,6 +150,7 @@ cask "pane" do
   depends_on macos: :sonoma
 
   app "Pane.app"
+  binary "#{appdir}/Pane.app/Contents/Helpers/pane"
 
   uninstall quit: "$BUNDLE_ID"
 
