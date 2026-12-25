@@ -20,3 +20,5 @@ for _ in $(seq 50); do
 done
 pkill -9 -f "$APP/Contents/MacOS/Pane" || true
 open "$APP" --args --settings
+ln -sf "$APP/Contents/Helpers/pane" "$ROOT/build/pane-dev"
+echo "Command: build/pane-dev"

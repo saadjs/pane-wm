@@ -2,7 +2,8 @@ import Carbon
 import PaneCore
 
 enum ShortcutTarget: Hashable {
-    case app(UUID)
+    /// An app shortcut, by `Shortcut.id`.
+    case app(UInt32)
     case window(WindowAction)
 }
 

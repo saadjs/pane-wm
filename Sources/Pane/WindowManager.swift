@@ -52,12 +52,13 @@ final class WindowManager {
         }
         // macOS clamps a resize that would push the window off screen, so growing only fully
         // succeeds once the window is in place.
-        if resizes, Accessibility.frame(window)?.size != target.size {
+        // Apps can enforce minimum sizes, so the accepted size is read back before centering/clamping.
+        var accepted = Accessibility.frame(window)
+        if resizes, accepted?.size != target.size {
             _ = Accessibility.resize(window, to: target.size)
+            accepted = Accessibility.frame(window)
         }
-
-        // Apps can enforce minimum sizes. Read back the accepted size before centering/clamping.
-        guard let actual = Accessibility.frame(window) else { return }
+        guard let actual = accepted else { return }
         var corrected = actual
         if [.center, .almostMaximize, .smaller, .bigger].contains(action) {
             let center = CGPoint(x: target.midX, y: target.midY)

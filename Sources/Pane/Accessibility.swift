@@ -45,6 +45,14 @@ enum Accessibility {
         return value
     }
 
+    /// Reads several attributes in one round trip to the app. An unavailable one holds an error value.
+    private static func values(_ element: AXUIElement, _ attributes: [String]) -> [CFTypeRef] {
+        var values: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(element, attributes as CFArray, [], &values) == .success,
+              let values = values as? [CFTypeRef], values.count == attributes.count else { return [] }
+        return values
+    }
+
     static func element(_ parent: AXUIElement, _ attribute: String) -> AXUIElement? {
         guard let value = value(parent, attribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return (value as! AXUIElement)
@@ -67,19 +75,19 @@ enum Accessibility {
     static func windows(_ application: AXUIElement) -> [AXUIElement] {
         let windows = value(application, kAXWindowsAttribute) as? [AXUIElement] ?? []
         return windows.filter {
-            let role = value($0, kAXRoleAttribute) as? String
-            let subrole = value($0, kAXSubroleAttribute) as? String
+            let values = values($0, [kAXRoleAttribute, kAXSubroleAttribute])
+            guard values.count == 2 else { return false }
+            let role = values[0] as? String
+            let subrole = values[1] as? String
             return role == kAXWindowRole && (subrole == kAXStandardWindowSubrole || subrole == kAXDialogSubrole)
         }
     }
 
     static func frame(_ window: AXUIElement) -> CGRect? {
-        guard let positionValue = value(window, kAXPositionAttribute),
-              let sizeValue = value(window, kAXSizeAttribute),
-              CFGetTypeID(positionValue) == AXValueGetTypeID(),
-              CFGetTypeID(sizeValue) == AXValueGetTypeID() else { return nil }
-        let position = positionValue as! AXValue
-        let size = sizeValue as! AXValue
+        let values = values(window, [kAXPositionAttribute, kAXSizeAttribute])
+        guard values.count == 2, values.allSatisfy({ CFGetTypeID($0) == AXValueGetTypeID() }) else { return nil }
+        let position = values[0] as! AXValue
+        let size = values[1] as! AXValue
         guard AXValueGetType(position) == .cgPoint, AXValueGetType(size) == .cgSize else { return nil }
         var point = CGPoint.zero
         var dimensions = CGSize.zero
@@ -105,8 +113,9 @@ enum Accessibility {
                 throw WindowControlError.message("This app couldn’t restore its minimized window.")
             }
         }
-        if isSettable(window, kAXMainAttribute) { set(window, kAXMainAttribute, kCFBooleanTrue) }
-        if isSettable(application, kAXFocusedWindowAttribute) { set(application, kAXFocusedWindowAttribute, window) }
+        // Apps that don't support one of these reject it harmlessly, so asking first would only add a round trip.
+        set(window, kAXMainAttribute, kCFBooleanTrue)
+        set(application, kAXFocusedWindowAttribute, window)
         // Some apps (Calculator) reject AXRaise; activating the app still brings the window forward.
         AXUIElementPerformAction(window, kAXRaiseAction as CFString)
     }
